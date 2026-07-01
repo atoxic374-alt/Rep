@@ -108,6 +108,15 @@ def run_automation(username):
             if not os.path.exists(USER_DATA_DIR):
                 os.makedirs(USER_DATA_DIR)
 
+            # Remove stale SingletonLock that blocks relaunch
+            for lock_file in ['SingletonLock', 'SingletonCookie', 'SingletonSocket']:
+                lock_path = os.path.join(USER_DATA_DIR, lock_file)
+                if os.path.exists(lock_path):
+                    try:
+                        os.remove(lock_path)
+                    except Exception:
+                        pass
+
             # Launch with persistent context so sessions are saved
             browser_args = [
                 '--no-sandbox',
