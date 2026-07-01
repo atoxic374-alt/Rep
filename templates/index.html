@@ -378,15 +378,42 @@
         <!-- QR Code Card (shown only during login) -->
         <div class="card" id="qrCard" style="display:none;">
             <h2>📷 امسح هذا الـ QR Code</h2>
-            <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;">
-                <img id="qrImg" src="" alt="QR Code" style="width:100%;max-width:280px;display:block;margin:0 auto;image-rendering:pixelated;" />
+            <div style="background:#fff;border-radius:12px;padding:16px;text-align:center;">
+                <img id="qrImg" src="" alt="QR Code"
+                     style="width:100%;max-width:300px;display:block;margin:0 auto;image-rendering:pixelated;cursor:pointer;"
+                     onclick="openQrFullscreen()" title="اضغط لفتح بالشاشة الكاملة" />
             </div>
+
+            <!-- Save & Fullscreen buttons -->
+            <div style="display:flex;gap:8px;margin-top:10px;">
+                <button class="btn btn-secondary" onclick="openQrFullscreen()" style="flex:1;font-size:0.82rem;padding:8px;">
+                    🔍 شاشة كاملة
+                </button>
+                <button class="btn btn-secondary" onclick="downloadQr()" style="flex:1;font-size:0.82rem;padding:8px;">
+                    💾 احفظ الصورة
+                </button>
+            </div>
+
             <div style="margin-top:10px;font-size:0.82rem;color:#f39c12;text-align:right;line-height:1.9;background:#1a1400;border-radius:8px;padding:10px 12px;">
-                1️⃣ افتح TikTok ← تبويب <strong>الملف الشخصي</strong> (أسفل اليمين)<br>
-                2️⃣ اضغط أيقونة <strong>QR ◫</strong> في أعلى اليمين من صفحة البروفايل<br>
-                3️⃣ اختر <strong>"Scan QR code"</strong> ← وجّه الكاميرا للصورة فوق<br>
+                <strong>لو عندك كمبيوتر أو تابلت:</strong><br>
+                افتح التطبيق عليه وامسح بهاتف TikTok<br>
+                <br>
+                <strong>لو عندك موبايل بس:</strong><br>
+                1️⃣ اضغط <strong>"احفظ الصورة"</strong> واحفظ الـ QR<br>
+                2️⃣ افتح TikTok ← البروفايل ← أيقونة QR أعلى اليمين<br>
+                3️⃣ اختر <strong>"Scan"</strong> ← من <strong>الصور/Gallery</strong><br>
                 <span style="color:#888;font-size:0.75rem;">الكود يتجدد كل 20 ثانية تلقائيًا</span>
             </div>
+        </div>
+
+        <!-- Fullscreen QR overlay -->
+        <div id="qrOverlay" onclick="closeQrFullscreen()"
+             style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.95);z-index:9999;
+                    flex-direction:column;align-items:center;justify-content:center;cursor:pointer;">
+            <img id="qrImgFull" src="" alt="QR Code"
+                 style="width:min(90vw,90vh);height:min(90vw,90vh);object-fit:contain;background:#fff;
+                        border-radius:16px;padding:20px;image-rendering:pixelated;" />
+            <p style="color:#aaa;margin-top:16px;font-size:0.85rem;">اضغط أي مكان للإغلاق</p>
         </div>
 
         <!-- Browser Screenshot -->
@@ -611,6 +638,27 @@
             btn.disabled = false;
             btn.textContent = origText;
         }
+    }
+
+    function openQrFullscreen() {
+        const src = document.getElementById('qrImg').src;
+        if (!src || src.length < 50) return;
+        document.getElementById('qrImgFull').src = src;
+        const overlay = document.getElementById('qrOverlay');
+        overlay.style.display = 'flex';
+    }
+
+    function closeQrFullscreen() {
+        document.getElementById('qrOverlay').style.display = 'none';
+    }
+
+    function downloadQr() {
+        const src = document.getElementById('qrImg').src;
+        if (!src || src.length < 50) return;
+        const a = document.createElement('a');
+        a.href = src;
+        a.download = 'tiktok-qr-code.png';
+        a.click();
     }
 
     async function resetState() {
