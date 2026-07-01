@@ -315,8 +315,14 @@
             <button class="btn btn-secondary" id="btnReset" onclick="resetState()" style="display:none;">🔄 إعادة تعيين</button>
 
             <div class="login-notice" id="loginNotice">
-                <strong>📱 تسجيل الدخول مطلوب!</strong><br><br>
-                افتح تطبيق TikTok على هاتفك ← الملف الشخصي ← ثلاث نقاط ← <strong>QR Code</strong> واهديه للصورة الظاهرة أدناه.<br><br>
+                <strong>📱 كيف تمسح الـ QR Code؟</strong><br><br>
+                <div style="line-height:2;font-size:0.85rem;">
+                  👤 افتح TikTok ← تبويب <strong>الملف الشخصي</strong><br>
+                  📷 اضغط أيقونة <strong>QR</strong> في أعلى اليمين<br>
+                  &nbsp;&nbsp;&nbsp;&nbsp;<span style="color:#aaa;font-size:0.78rem;">(تشبه مربعات صغيرة، أو ابحث عن "Scan")</span><br>
+                  🔍 اختر <strong>"Scan QR code"</strong> وهدّه للكود أدناه
+                </div>
+                <br>
                 <button class="btn btn-success" onclick="confirmLogin()" style="margin-top:6px;">✅ تم تسجيل الدخول — تابع!</button>
             </div>
 
@@ -375,9 +381,11 @@
             <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;">
                 <img id="qrImg" src="" alt="QR Code" style="width:100%;max-width:280px;display:block;margin:0 auto;image-rendering:pixelated;" />
             </div>
-            <div style="margin-top:10px;font-size:0.82rem;color:#f39c12;text-align:center;line-height:1.7;">
-                افتح تطبيق TikTok ← الملف الشخصي ← ☰ ← <strong>QR Code</strong><br>
-                <span style="color:#888;font-size:0.75rem;">تتحدث الصورة كل 20 ثانية تلقائيًا</span>
+            <div style="margin-top:10px;font-size:0.82rem;color:#f39c12;text-align:right;line-height:1.9;background:#1a1400;border-radius:8px;padding:10px 12px;">
+                1️⃣ افتح TikTok ← تبويب <strong>الملف الشخصي</strong> (أسفل اليمين)<br>
+                2️⃣ اضغط أيقونة <strong>QR ◫</strong> في أعلى اليمين من صفحة البروفايل<br>
+                3️⃣ اختر <strong>"Scan QR code"</strong> ← وجّه الكاميرا للصورة فوق<br>
+                <span style="color:#888;font-size:0.75rem;">الكود يتجدد كل 20 ثانية تلقائيًا</span>
             </div>
         </div>
 
