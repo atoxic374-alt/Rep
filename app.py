@@ -69,6 +69,7 @@ state = {
     'removed_count': 0,
     'logs': [],
     'screenshot': None,
+    'qr_code': None,       # cropped QR code image
     'username': '',
 }
 
@@ -86,6 +87,48 @@ def take_screenshot(page):
     try:
         data = page.screenshot(type='jpeg', quality=65)
         state['screenshot'] = base64.b64encode(data).decode('utf-8')
+    except Exception:
+        pass
+
+
+def _extract_qr_code(page):
+    """Try to crop the QR code element and store it as a clear standalone image."""
+    qr_element_selectors = [
+        "canvas",
+        "img[src*='qrcode']",
+        "img[alt*='QR']",
+        "img[alt*='qr']",
+        "[data-e2e='qrcode-image']",
+        ".qrcode-image",
+        "img[src*='login']",
+    ]
+    for sel in qr_element_selectors:
+        try:
+            el = page.locator(sel).first
+            if el.is_visible(timeout=1500):
+                # Take screenshot of just the QR element with padding
+                box = el.bounding_box()
+                if box and box['width'] > 50:
+                    data = page.screenshot(
+                        type='png',
+                        clip={
+                            'x': max(0, box['x'] - 20),
+                            'y': max(0, box['y'] - 20),
+                            'width': box['width'] + 40,
+                            'height': box['height'] + 40,
+                        },
+                    )
+                    state['qr_code'] = base64.b64encode(data).decode('utf-8')
+                    return
+        except Exception:
+            continue
+    # Fallback: crop center of page screenshot (where QR usually is)
+    try:
+        data = page.screenshot(
+            type='png',
+            clip={'x': 280, 'y': 180, 'width': 700, 'height': 400},
+        )
+        state['qr_code'] = base64.b64encode(data).decode('utf-8')
     except Exception:
         pass
 
@@ -202,11 +245,30 @@ def run_automation(username):
                         continue
 
                 take_screenshot(page)
-                add_log("⏳ افتح تطبيق TikTok على هاتفك → اضغط '+' → 'QR Code' وامسح الكود الظاهر في الصورة أعلاه.", 'warning')
-                add_log("✅ بعد تسجيل الدخول بنجاح، اضغط زر 'تم تسجيل الدخول' في الصفحة.", 'warning')
+                _extract_qr_code(page)
+                add_log("📲 امسح الـ QR Code الظاهر أدناه بتطبيق TikTok على هاتف آخر.", 'warning')
+                add_log("✅ بعد تسجيل الدخول، اضغط 'تم تسجيل الدخول' في الصفحة.", 'warning')
+
+                # Keep refreshing QR code while waiting (TikTok QR expires ~60s)
+                import threading as _th
+                _stop_qr_refresh = _th.Event()
+
+                def _qr_refresh_loop():
+                    while not _stop_qr_refresh.wait(timeout=20):
+                        if login_event.is_set():
+                            break
+                        try:
+                            take_screenshot(page)
+                            _extract_qr_code(page)
+                        except Exception:
+                            break
+
+                _qr_thread = _th.Thread(target=_qr_refresh_loop, daemon=True)
+                _qr_thread.start()
 
                 # Wait up to 5 minutes for user to confirm
                 confirmed = login_event.wait(timeout=300)
+                _stop_qr_refresh.set()
                 if not confirmed:
                     add_log("❌ انتهت مهلة الانتظار (5 دقائق). أوقف وحاول مجددًا.", 'error')
                     state['status'] = 'error'
@@ -424,6 +486,11 @@ def get_screenshot():
     return jsonify({'screenshot': state['screenshot']})
 
 
+@app.route('/api/qrcode')
+def get_qrcode():
+    return jsonify({'qr_code': state['qr_code']})
+
+
 @app.route('/api/logs')
 def get_logs():
     since = request.args.get('since', 0, type=int)
@@ -438,6 +505,7 @@ def reset():
         'status': 'idle',
         'logs': [],
         'screenshot': None,
+        'qr_code': None,
         'removed_count': 0,
         'username': '',
     })

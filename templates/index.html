@@ -316,7 +316,7 @@
 
             <div class="login-notice" id="loginNotice">
                 <strong>📱 تسجيل الدخول مطلوب!</strong><br><br>
-                انظر لصورة المتصفح يمينًا. اضغط على "تسجيل الدخول بـ QR Code" ثم افتح تطبيق TikTok على هاتفك وامسح الـ QR Code.<br><br>
+                افتح تطبيق TikTok على هاتفك ← الملف الشخصي ← ثلاث نقاط ← <strong>QR Code</strong> واهديه للصورة الظاهرة أدناه.<br><br>
                 <button class="btn btn-success" onclick="confirmLogin()" style="margin-top:6px;">✅ تم تسجيل الدخول — تابع!</button>
             </div>
 
@@ -368,6 +368,19 @@
 
     <!-- Right Panel -->
     <div class="right-col">
+
+        <!-- QR Code Card (shown only during login) -->
+        <div class="card" id="qrCard" style="display:none;">
+            <h2>📷 امسح هذا الـ QR Code</h2>
+            <div style="background:#fff;border-radius:12px;padding:12px;text-align:center;">
+                <img id="qrImg" src="" alt="QR Code" style="width:100%;max-width:280px;display:block;margin:0 auto;image-rendering:pixelated;" />
+            </div>
+            <div style="margin-top:10px;font-size:0.82rem;color:#f39c12;text-align:center;line-height:1.7;">
+                افتح تطبيق TikTok ← الملف الشخصي ← ☰ ← <strong>QR Code</strong><br>
+                <span style="color:#888;font-size:0.75rem;">تتحدث الصورة كل 20 ثانية تلقائيًا</span>
+            </div>
+        </div>
+
         <!-- Browser Screenshot -->
         <div class="card">
             <h2>🖥️ ما يراه المتصفح الآن</h2>
@@ -378,7 +391,7 @@
                 </div>
                 <img id="screenshotImg" src="" alt="Browser Screenshot" style="display:none;" />
             </div>
-            <div style="font-size:0.72rem;color:#555;margin-top:6px;text-align:center;">تتحدث الصورة كل بضع ثوانٍ</div>
+            <div style="font-size:0.72rem;color:#555;margin-top:6px;text-align:center;">تتحدث الصورة كل بضع ثوانٍ — تعكس ما يحدث في المتصفح الفعلي</div>
         </div>
 
         <!-- Logs -->
@@ -487,6 +500,7 @@
                 document.getElementById('btnStart').disabled = false;
                 document.getElementById('btnStop').disabled = true;
                 document.getElementById('btnReset').style.display = 'block';
+                document.getElementById('qrCard').style.display = 'none';
                 stopTimer();
                 polling = false;
             }
@@ -497,15 +511,32 @@
             logData.logs.forEach(addLog);
             logOffset = logData.total;
 
-            // Get screenshot
-            const ssRes = await fetch('/api/screenshot');
+            // Fetch screenshot and QR in parallel
+            const [ssRes, qrRes] = await Promise.all([
+                fetch('/api/screenshot'),
+                fetch('/api/qrcode')
+            ]);
             const ssData = await ssRes.json();
+            const qrData = await qrRes.json();
+
+            // Update full-page screenshot
             if (ssData.screenshot) {
                 document.getElementById('screenshotPlaceholder').style.display = 'none';
                 const img = document.getElementById('screenshotImg');
                 img.src = 'data:image/jpeg;base64,' + ssData.screenshot;
                 img.style.display = 'block';
             }
+
+            // Show/update QR code card
+            if (qrData.qr_code && data.status === 'waiting_login') {
+                const qrCard = document.getElementById('qrCard');
+                const qrImg = document.getElementById('qrImg');
+                qrImg.src = 'data:image/png;base64,' + qrData.qr_code;
+                qrCard.style.display = 'block';
+            } else if (data.status !== 'waiting_login') {
+                document.getElementById('qrCard').style.display = 'none';
+            }
+
         } catch (e) {
             console.error(e);
         }
