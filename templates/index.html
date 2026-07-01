@@ -375,34 +375,77 @@
     <!-- Right Panel -->
     <div class="right-col">
 
-        <!-- QR Code Card (shown only during login) -->
-        <div class="card" id="qrCard" style="display:none;">
-            <h2>📷 امسح هذا الـ QR Code</h2>
-            <div style="background:#fff;border-radius:12px;padding:16px;text-align:center;">
-                <img id="qrImg" src="" alt="QR Code"
-                     style="width:100%;max-width:300px;display:block;margin:0 auto;image-rendering:pixelated;cursor:pointer;"
-                     onclick="openQrFullscreen()" title="اضغط لفتح بالشاشة الكاملة" />
+        <!-- Login Card (shown only during waiting_login) -->
+        <div class="card" id="loginCard" style="display:none;">
+            <h2>🔐 تسجيل الدخول إلى TikTok</h2>
+
+            <!-- Tabs -->
+            <div style="display:flex;border-bottom:2px solid #333;margin-bottom:14px;">
+                <button id="tabCredBtn"
+                    onclick="switchLoginTab('cred')"
+                    style="flex:1;padding:10px 6px;background:none;border:none;color:#fe2c55;
+                           font-size:0.88rem;font-weight:bold;border-bottom:2px solid #fe2c55;
+                           margin-bottom:-2px;cursor:pointer;">
+                    📧 رقم / إيميل / يوزر
+                </button>
+                <button id="tabQrBtn"
+                    onclick="switchLoginTab('qr')"
+                    style="flex:1;padding:10px 6px;background:none;border:none;color:#888;
+                           font-size:0.88rem;cursor:pointer;">
+                    📷 QR Code
+                </button>
             </div>
 
-            <!-- Save & Fullscreen buttons -->
-            <div style="display:flex;gap:8px;margin-top:10px;">
-                <button class="btn btn-secondary" onclick="openQrFullscreen()" style="flex:1;font-size:0.82rem;padding:8px;">
-                    🔍 شاشة كاملة
+            <!-- Credentials Tab -->
+            <div id="tabCredPanel">
+                <div style="font-size:0.8rem;color:#888;margin-bottom:10px;text-align:right;">
+                    نفس حقل TikTok — أدخل أي منها:
+                </div>
+                <input id="loginIdentifier" type="text"
+                       placeholder="رقم الجوال / إيميل / يوزر"
+                       style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;
+                              border:1px solid #444;background:#1a1a1a;color:#fff;font-size:0.95rem;
+                              margin-bottom:10px;text-align:right;direction:ltr;" />
+                <input id="loginPassword" type="password"
+                       placeholder="كلمة المرور"
+                       style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;
+                              border:1px solid #444;background:#1a1a1a;color:#fff;font-size:0.95rem;
+                              margin-bottom:14px;text-align:right;direction:ltr;" />
+                <button class="btn btn-primary" onclick="submitCredentials()"
+                        id="btnSubmitCreds" style="width:100%;font-size:1rem;padding:12px;">
+                    🚀 تسجيل الدخول
                 </button>
-                <button class="btn btn-secondary" onclick="downloadQr()" style="flex:1;font-size:0.82rem;padding:8px;">
-                    💾 احفظ الصورة
-                </button>
+                <div id="credsError" style="display:none;color:#e74c3c;font-size:0.82rem;
+                     margin-top:8px;text-align:center;"></div>
+                <p style="font-size:0.75rem;color:#555;margin-top:10px;text-align:center;">
+                    بياناتك لا تُخزَّن — تُستخدم مرة واحدة فقط لتسجيل الدخول
+                </p>
             </div>
 
-            <div style="margin-top:10px;font-size:0.82rem;color:#f39c12;text-align:right;line-height:1.9;background:#1a1400;border-radius:8px;padding:10px 12px;">
-                <strong>لو عندك كمبيوتر أو تابلت:</strong><br>
-                افتح التطبيق عليه وامسح بهاتف TikTok<br>
-                <br>
-                <strong>لو عندك موبايل بس:</strong><br>
-                1️⃣ اضغط <strong>"احفظ الصورة"</strong> واحفظ الـ QR<br>
-                2️⃣ افتح TikTok ← البروفايل ← أيقونة QR أعلى اليمين<br>
-                3️⃣ اختر <strong>"Scan"</strong> ← من <strong>الصور/Gallery</strong><br>
-                <span style="color:#888;font-size:0.75rem;">الكود يتجدد كل 20 ثانية تلقائيًا</span>
+            <!-- QR Tab -->
+            <div id="tabQrPanel" style="display:none;">
+                <div style="background:#fff;border-radius:12px;padding:14px;text-align:center;">
+                    <img id="qrImg" src="" alt="QR Code"
+                         style="width:100%;max-width:280px;display:block;margin:0 auto;
+                                image-rendering:pixelated;cursor:pointer;"
+                         onclick="openQrFullscreen()" />
+                    <p style="color:#333;font-size:0.75rem;margin-top:8px;">اضغط الصورة لفتحها بالشاشة الكاملة</p>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:10px;">
+                    <button class="btn btn-secondary" onclick="openQrFullscreen()" style="flex:1;font-size:0.8rem;padding:8px;">🔍 ملء الشاشة</button>
+                    <button class="btn btn-secondary" onclick="downloadQr()" style="flex:1;font-size:0.8rem;padding:8px;">💾 احفظ الصورة</button>
+                </div>
+                <div style="margin-top:10px;font-size:0.8rem;color:#f39c12;line-height:1.8;
+                     background:#1a1400;border-radius:8px;padding:10px 12px;text-align:right;">
+                    1️⃣ افتح TikTok ← البروفايل ← أيقونة ⊡ أعلى اليمين<br>
+                    2️⃣ اضغط <strong>Scan</strong> واهدف الكاميرا للكود فوق<br>
+                    3️⃣ بعد الدخول اضغط الزر أدناه<br>
+                    <span style="color:#888;font-size:0.72rem;">QR يتجدد كل 20 ثانية تلقائياً</span>
+                </div>
+                <button class="btn btn-success" onclick="confirmLogin()"
+                        style="width:100%;margin-top:10px;font-size:0.95rem;padding:11px;">
+                    ✅ تم تسجيل الدخول بالـ QR — تابع!
+                </button>
             </div>
         </div>
 
@@ -535,7 +578,7 @@
                 document.getElementById('btnStart').disabled = false;
                 document.getElementById('btnStop').disabled = true;
                 document.getElementById('btnReset').style.display = 'block';
-                document.getElementById('qrCard').style.display = 'none';
+                document.getElementById('loginCard').style.display = 'none';
                 stopTimer();
                 polling = false;
             }
@@ -562,14 +605,15 @@
                 img.style.display = 'block';
             }
 
-            // Show/update QR code card
-            if (qrData.qr_code && data.status === 'waiting_login') {
-                const qrCard = document.getElementById('qrCard');
-                const qrImg = document.getElementById('qrImg');
-                qrImg.src = 'data:image/png;base64,' + qrData.qr_code;
-                qrCard.style.display = 'block';
-            } else if (data.status !== 'waiting_login') {
-                document.getElementById('qrCard').style.display = 'none';
+            // Show/hide login card
+            if (data.status === 'waiting_login') {
+                document.getElementById('loginCard').style.display = 'block';
+                // Update QR image if available
+                if (qrData.qr_code) {
+                    document.getElementById('qrImg').src = 'data:image/png;base64,' + qrData.qr_code;
+                }
+            } else {
+                document.getElementById('loginCard').style.display = 'none';
             }
 
         } catch (e) {
@@ -637,6 +681,56 @@
             alert('خطأ في الاتصال بالخادم');
             btn.disabled = false;
             btn.textContent = origText;
+        }
+    }
+
+    function switchLoginTab(tab) {
+        const isCred = tab === 'cred';
+        document.getElementById('tabCredPanel').style.display = isCred ? 'block' : 'none';
+        document.getElementById('tabQrPanel').style.display  = isCred ? 'none'  : 'block';
+        document.getElementById('tabCredBtn').style.color       = isCred ? '#fe2c55' : '#888';
+        document.getElementById('tabCredBtn').style.fontWeight  = isCred ? 'bold' : 'normal';
+        document.getElementById('tabCredBtn').style.borderBottom= isCred ? '2px solid #fe2c55' : '2px solid transparent';
+        document.getElementById('tabQrBtn').style.color         = isCred ? '#888' : '#fe2c55';
+        document.getElementById('tabQrBtn').style.fontWeight    = isCred ? 'normal' : 'bold';
+        document.getElementById('tabQrBtn').style.borderBottom  = isCred ? '2px solid transparent' : '2px solid #fe2c55';
+    }
+
+    async function submitCredentials() {
+        const identifier = document.getElementById('loginIdentifier').value.trim();
+        const password   = document.getElementById('loginPassword').value;
+        const errDiv     = document.getElementById('credsError');
+        const btn        = document.getElementById('btnSubmitCreds');
+
+        errDiv.style.display = 'none';
+        if (!identifier || !password) {
+            errDiv.textContent = 'يرجى إدخال المعرّف وكلمة المرور';
+            errDiv.style.display = 'block';
+            return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = '⏳ جاري تسجيل الدخول...';
+
+        try {
+            const res = await fetch('/api/submit_credentials', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ identifier, password })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                errDiv.textContent = data.error || 'حدث خطأ';
+                errDiv.style.display = 'block';
+                btn.disabled = false;
+                btn.textContent = '🚀 تسجيل الدخول';
+            }
+            // success — automation will proceed; polling will hide the card
+        } catch(e) {
+            errDiv.textContent = 'خطأ في الاتصال بالخادم';
+            errDiv.style.display = 'block';
+            btn.disabled = false;
+            btn.textContent = '🚀 تسجيل الدخول';
         }
     }
 

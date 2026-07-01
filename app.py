@@ -75,6 +75,8 @@ state = {
 
 log_queue = queue.Queue()
 login_event = threading.Event()
+credentials_event = threading.Event()
+credentials_data = {'email': '', 'password': ''}
 
 
 def add_log(msg, level='info'):
@@ -226,56 +228,182 @@ def run_automation(username):
                 except Exception:
                     pass
 
-                # Auto-click "Use QR code" so QR appears immediately
-                qr_selectors = [
-                    "text=Use QR code",
-                    "[data-e2e='qrcode-login-button']",
-                    "div:has-text('Use QR code')",
-                    "span:has-text('Use QR code')",
-                ]
-                for sel in qr_selectors:
-                    try:
-                        elem = page.locator(sel).first
-                        if elem.is_visible(timeout=2000):
-                            elem.click()
-                            page.wait_for_timeout(2000)
-                            add_log("📷 تم فتح شاشة QR Code تلقائيًا!", 'success')
-                            break
-                    except Exception:
-                        continue
+                take_screenshot(page)
+                add_log("🔑 اختر طريقة تسجيل الدخول في الصفحة.", 'warning')
 
+                # ── Wait for user action: QR confirm OR email/password ────
+                import threading as _th
+
+                # Auto-click "Use QR code" to show it immediately (background)
+                def _try_show_qr():
+                    qr_selectors = [
+                        "text=Use QR code",
+                        "[data-e2e='qrcode-login-button']",
+                        "div:has-text('Use QR code')",
+                        "span:has-text('Use QR code')",
+                    ]
+                    for sel in qr_selectors:
+                        try:
+                            elem = page.locator(sel).first
+                            if elem.is_visible(timeout=2000):
+                                elem.click()
+                                page.wait_for_timeout(1500)
+                                add_log("📷 ظهر QR Code — يمكنك مسحه أو استخدام الإيميل/الباسورد أدناه.", 'success')
+                                take_screenshot(page)
+                                _extract_qr_code(page)
+                                return
+                        except Exception:
+                            continue
+
+                _th.Thread(target=_try_show_qr, daemon=True).start()
+                page.wait_for_timeout(3000)
                 take_screenshot(page)
                 _extract_qr_code(page)
-                add_log("📲 امسح الـ QR Code الظاهر أدناه بتطبيق TikTok على هاتف آخر.", 'warning')
-                add_log("✅ بعد تسجيل الدخول، اضغط 'تم تسجيل الدخول' في الصفحة.", 'warning')
 
-                # Keep refreshing QR code while waiting (TikTok QR expires ~60s)
-                import threading as _th
+                # QR refresh loop
                 _stop_qr_refresh = _th.Event()
-
                 def _qr_refresh_loop():
                     while not _stop_qr_refresh.wait(timeout=20):
-                        if login_event.is_set():
+                        if login_event.is_set() or credentials_event.is_set():
                             break
                         try:
                             take_screenshot(page)
                             _extract_qr_code(page)
                         except Exception:
                             break
-
                 _qr_thread = _th.Thread(target=_qr_refresh_loop, daemon=True)
                 _qr_thread.start()
 
-                # Wait up to 5 minutes for user to confirm
-                confirmed = login_event.wait(timeout=300)
+                add_log("📲 امسح الـ QR أو أدخل الإيميل والباسورد أدناه.", 'warning')
+
+                # Wait for EITHER QR confirm or credentials (5 min)
+                credentials_event.clear()
+                while True:
+                    if login_event.wait(timeout=1):
+                        break
+                    if credentials_event.wait(timeout=0):
+                        break
+                    if not state['running']:
+                        break
+                    # check total timeout via a counter
+                    if not hasattr(_try_show_qr, '_waited'):
+                        _try_show_qr._waited = 0
+                    _try_show_qr._waited += 1
+                    if _try_show_qr._waited > 300:
+                        break
+
                 _stop_qr_refresh.set()
-                if not confirmed:
-                    add_log("❌ انتهت مهلة الانتظار (5 دقائق). أوقف وحاول مجددًا.", 'error')
+
+                # ── Email/password path ───────────────────────────────────
+                if credentials_event.is_set() and not login_event.is_set():
+                    email = credentials_data.get('email', '')
+                    password = credentials_data.get('password', '')
+                    add_log(f"🔑 جاري تسجيل الدخول بالإيميل: {email[:3]}***", 'info')
+
+                    try:
+                        # Navigate to email login
+                        page.goto("https://www.tiktok.com/login/phone-or-email/email",
+                                  wait_until="domcontentloaded", timeout=20000)
+                        page.wait_for_timeout(3000)
+                        take_screenshot(page)
+
+                        # Fill email/username
+                        email_selectors = [
+                            "input[name='username']",
+                            "input[placeholder*='Email']",
+                            "input[placeholder*='email']",
+                            "input[type='text']",
+                        ]
+                        filled_email = False
+                        for sel in email_selectors:
+                            try:
+                                el = page.locator(sel).first
+                                if el.is_visible(timeout=2000):
+                                    el.click()
+                                    el.fill(email)
+                                    add_log("✅ تم إدخال الإيميل/المستخدم.", 'success')
+                                    filled_email = True
+                                    break
+                            except Exception:
+                                continue
+
+                        if not filled_email:
+                            add_log("❌ لم يتم إيجاد حقل الإيميل.", 'error')
+                            state['status'] = 'error'
+                            context.close()
+                            return
+
+                        page.wait_for_timeout(800)
+
+                        # Fill password
+                        pw_selectors = [
+                            "input[type='password']",
+                            "input[placeholder*='Password']",
+                            "input[placeholder*='password']",
+                        ]
+                        filled_pw = False
+                        for sel in pw_selectors:
+                            try:
+                                el = page.locator(sel).first
+                                if el.is_visible(timeout=2000):
+                                    el.click()
+                                    el.fill(password)
+                                    add_log("✅ تم إدخال الباسورد.", 'success')
+                                    filled_pw = True
+                                    break
+                            except Exception:
+                                continue
+
+                        if not filled_pw:
+                            add_log("❌ لم يتم إيجاد حقل الباسورد.", 'error')
+                            state['status'] = 'error'
+                            context.close()
+                            return
+
+                        page.wait_for_timeout(600)
+                        take_screenshot(page)
+
+                        # Click login button
+                        login_btn_selectors = [
+                            "button[data-e2e='login-button']",
+                            "button:has-text('Log in')",
+                            "button[type='submit']",
+                            "form button",
+                        ]
+                        for sel in login_btn_selectors:
+                            try:
+                                el = page.locator(sel).first
+                                if el.is_visible(timeout=2000):
+                                    el.click()
+                                    add_log("🚀 تم الضغط على زر تسجيل الدخول...", 'info')
+                                    break
+                            except Exception:
+                                continue
+
+                        page.wait_for_timeout(5000)
+                        take_screenshot(page)
+                        add_log("⏳ انتظار تأكيد تسجيل الدخول...", 'info')
+
+                        # Check for captcha / verification
+                        if "verify" in page.url or "captcha" in page.url:
+                            add_log("⚠️ ظهر طلب التحقق (Captcha). تحقق من الصورة واضغط 'تم تسجيل الدخول'.", 'warning')
+                            state['status'] = 'waiting_login'
+                            login_event.clear()
+                            login_event.wait(timeout=180)
+
+                    except Exception as e:
+                        add_log(f"❌ خطأ في تسجيل الدخول بالإيميل: {e}", 'error')
+                        state['status'] = 'error'
+                        context.close()
+                        return
+
+                elif not login_event.is_set():
+                    add_log("❌ انتهت مهلة الانتظار (5 دقائق).", 'error')
                     state['status'] = 'error'
                     context.close()
                     return
 
-                # Verify login actually succeeded
+                # Verify login succeeded
                 page.wait_for_timeout(3000)
                 take_screenshot(page)
                 try:
@@ -453,6 +581,24 @@ def start():
     return jsonify({'success': True})
 
 
+@app.route('/api/submit_credentials', methods=['POST'])
+def submit_credentials():
+    if not state['running']:
+        return jsonify({'error': 'لا توجد عملية جارية، اضغط ابدأ أولاً'}), 400
+    if state['status'] != 'waiting_login':
+        return jsonify({'error': 'لست في مرحلة تسجيل الدخول الآن'}), 400
+    data = request.get_json() or {}
+    identifier = data.get('identifier', '').strip()
+    password   = data.get('password', '')
+    if not identifier or not password:
+        return jsonify({'error': 'يرجى إدخال المعرّف وكلمة المرور'}), 400
+    credentials_data['email']    = identifier
+    credentials_data['password'] = password
+    credentials_event.set()
+    add_log(f"🔑 تم استلام بيانات الدخول — جاري التشغيل...", 'success')
+    return jsonify({'success': True})
+
+
 @app.route('/api/confirm_login', methods=['POST'])
 def confirm_login():
     if not state['running']:
@@ -509,6 +655,10 @@ def reset():
         'removed_count': 0,
         'username': '',
     })
+    credentials_data['email'] = ''
+    credentials_data['password'] = ''
+    credentials_event.clear()
+    login_event.clear()
     return jsonify({'success': True})
 
 
