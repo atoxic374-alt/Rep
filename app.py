@@ -54,6 +54,7 @@ os.environ['LD_LIBRARY_PATH'] = _ld
 
 from flask import Flask, render_template, request, Response, jsonify
 from playwright.sync_api import sync_playwright
+from playwright_stealth import stealth_sync
 
 app = Flask(__name__)
 
@@ -137,6 +138,29 @@ def _extract_qr_code(page):
 
 def random_delay(min_sec=0.5, max_sec=1.2):
     time.sleep(random.uniform(min_sec, max_sec))
+
+
+def human_type(page, selector, text):
+    """Type text character by character with random delays — looks human to TikTok."""
+    el = page.locator(selector).first
+    el.click()
+    time.sleep(random.uniform(0.3, 0.7))
+    for char in text:
+        page.keyboard.type(char)
+        time.sleep(random.uniform(0.05, 0.18))
+
+
+def human_move_and_click(page, selector):
+    """Move mouse naturally to element then click."""
+    el = page.locator(selector).first
+    box = el.bounding_box()
+    if box:
+        # Move in steps to simulate human cursor
+        target_x = box['x'] + box['width'] / 2 + random.uniform(-5, 5)
+        target_y = box['y'] + box['height'] / 2 + random.uniform(-3, 3)
+        page.mouse.move(target_x, target_y, steps=random.randint(8, 20))
+        time.sleep(random.uniform(0.1, 0.3))
+    el.click()
 
 
 # ─── Core automation (runs in background thread) ───────────────────────────────
