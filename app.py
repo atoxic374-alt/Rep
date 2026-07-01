@@ -6,6 +6,52 @@ import threading
 import queue
 import json
 import base64
+
+# =============================================
+# Fix LD_LIBRARY_PATH BEFORE importing Playwright
+# Playwright's headless shell needs system libs
+# that Nix doesn't automatically put in LD_LIBRARY_PATH
+# =============================================
+def _build_library_path():
+    parts = []
+
+    # Existing Replit Python lib path
+    existing = os.environ.get('REPLIT_PYTHON_LD_LIBRARY_PATH', '')
+    if existing:
+        parts.extend(existing.split(':'))
+
+    # Manually discovered Nix store lib paths
+    extra = [
+        '/nix/store/gpb87pb8s826aggy1s3f352alp40dkj8-nspr-4.36/lib',
+        '/nix/store/2jsrwgic869zynqljiqa4g7dqzpwm2yd-nss-3.101.2/lib64',
+        '/nix/store/2jsrwgic869zynqljiqa4g7dqzpwm2yd-nss-3.101.2/lib',
+    ]
+    parts.extend(extra)
+
+    # Convert HOST_PATH /bin entries → /lib entries (covers glib, gtk, etc.)
+    host_path = os.environ.get('HOST_PATH', '')
+    for entry in host_path.split(':'):
+        if entry.endswith('/bin'):
+            lib = entry[:-4] + '/lib'
+            if lib not in parts:
+                parts.append(lib)
+        elif entry.endswith('/bin64'):
+            lib = entry[:-6] + '/lib64'
+            if lib not in parts:
+                parts.append(lib)
+
+    current_ld = os.environ.get('LD_LIBRARY_PATH', '')
+    if current_ld:
+        for p in current_ld.split(':'):
+            if p and p not in parts:
+                parts.append(p)
+
+    return ':'.join(filter(None, parts))
+
+
+_ld = _build_library_path()
+os.environ['LD_LIBRARY_PATH'] = _ld
+
 from flask import Flask, render_template, request, Response, jsonify
 from playwright.sync_api import sync_playwright
 
@@ -13,20 +59,21 @@ app = Flask(__name__)
 
 USER_DATA_DIR = os.path.join(os.getcwd(), "tiktok_profile")
 
-# Global automation state
+# System Chromium installed via Nix — bypasses headless-shell library issues
+CHROMIUM_PATH = "/nix/store/qa9cnw4v5xkxyip6mb9kxqfq1z4x2dx1-chromium-138.0.7204.100/bin/chromium"
+
+# ─── Global state ──────────────────────────────────────────────────────────────
 state = {
     'running': False,
-    'status': 'idle',  # idle, starting, waiting_login, automating, done, error
+    'status': 'idle',
     'removed_count': 0,
     'logs': [],
     'screenshot': None,
     'username': '',
-    'login_confirmed': False,
 }
 
 log_queue = queue.Queue()
 login_event = threading.Event()
-automation_thread = None
 
 
 def add_log(msg, level='info'):
@@ -37,7 +84,7 @@ def add_log(msg, level='info'):
 
 def take_screenshot(page):
     try:
-        data = page.screenshot(type='jpeg', quality=70)
+        data = page.screenshot(type='jpeg', quality=65)
         state['screenshot'] = base64.b64encode(data).decode('utf-8')
     except Exception:
         pass
@@ -47,93 +94,120 @@ def random_delay(min_sec=0.5, max_sec=1.2):
     time.sleep(random.uniform(min_sec, max_sec))
 
 
+# ─── Core automation (runs in background thread) ───────────────────────────────
 def run_automation(username):
     state['running'] = True
     state['removed_count'] = 0
-    state['login_confirmed'] = False
+    state['status'] = 'starting'
     login_event.clear()
 
     try:
         with sync_playwright() as p:
-            add_log("🚀 فتح المتصفح...")
-            state['status'] = 'starting'
+            add_log("🚀 جاري فتح المتصفح...")
 
             if not os.path.exists(USER_DATA_DIR):
                 os.makedirs(USER_DATA_DIR)
 
-            context = p.chromium.launch_persistent_context(
-                USER_DATA_DIR,
-                headless=True,
-                args=[
-                    '--no-sandbox',
-                    '--disable-dev-shm-usage',
-                    '--disable-blink-features=AutomationControlled',
-                    '--disable-infobars',
-                ],
-                viewport={'width': 1280, 'height': 800},
-                user_agent=(
-                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                    'AppleWebKit/537.36 (KHTML, like Gecko) '
-                    'Chrome/120.0.0.0 Safari/537.36'
-                ),
-                locale='ar-SA',
-            )
+            # Launch with persistent context so sessions are saved
+            browser_args = [
+                '--no-sandbox',
+                '--disable-dev-shm-usage',
+                '--disable-blink-features=AutomationControlled',
+                '--disable-infobars',
+                '--disable-extensions',
+            ]
+
+            try:
+                context = p.chromium.launch_persistent_context(
+                    USER_DATA_DIR,
+                    executable_path=CHROMIUM_PATH,
+                    headless=True,
+                    args=browser_args,
+                    viewport={'width': 1280, 'height': 800},
+                    user_agent=(
+                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                        'AppleWebKit/537.36 (KHTML, like Gecko) '
+                        'Chrome/120.0.0.0 Safari/537.36'
+                    ),
+                )
+            except Exception as e:
+                add_log(f"❌ فشل تشغيل المتصفح: {e}", 'error')
+                add_log("💡 تحقق من تثبيت Playwright Chromium بشكل صحيح.", 'warning')
+                state['status'] = 'error'
+                return
 
             page = context.pages[0] if context.pages else context.new_page()
             page.set_default_timeout(15000)
 
-            add_log("🌐 فتح TikTok...")
-            page.goto("https://www.tiktok.com/", wait_until="domcontentloaded")
-            page.wait_for_timeout(3000)
+            # ── Step 1: Check login status ────────────────────────────────────
+            add_log("🌐 فتح TikTok والتحقق من تسجيل الدخول...")
+            try:
+                page.goto("https://www.tiktok.com/", wait_until="domcontentloaded", timeout=20000)
+                page.wait_for_timeout(3000)
+            except Exception:
+                add_log("⚠️ التحميل بطيء، المتابعة...", 'warning')
+
             take_screenshot(page)
 
-            # Check login status
             is_logged_in = False
             try:
-                page.wait_for_selector("[data-e2e='profile-icon']", timeout=5000)
+                page.wait_for_selector("[data-e2e='profile-icon']", timeout=6000)
                 is_logged_in = True
             except Exception:
                 pass
 
             if is_logged_in:
-                add_log("✅ أنت مسجّل الدخول بالفعل! جاري المتابعة...", 'success')
-                state['status'] = 'automating'
+                add_log("✅ أنت مسجّل الدخول! المتابعة تلقائيًا...", 'success')
             else:
-                add_log("⚠️ يبدو أنك لم تسجّل الدخول بعد.", 'warning')
-                add_log("📱 انتقل لصفحة تسجيل الدخول في الصورة أعلاه، وسجّل دخولك بالـ QR Code من تطبيق TikTok.", 'warning')
-
-                # Navigate to login page
-                page.goto("https://www.tiktok.com/login/phone-or-email/email", wait_until="domcontentloaded")
-                page.wait_for_timeout(3000)
-                take_screenshot(page)
+                # ── Not logged in: show login page and wait ───────────────
+                add_log("⚠️ لم يتم اكتشاف تسجيل دخول.", 'warning')
+                add_log("📱 جارٍ فتح صفحة تسجيل الدخول... انتظر الصورة.", 'info')
                 state['status'] = 'waiting_login'
 
-                add_log("⏳ في انتظار تأكيد تسجيل الدخول... اضغط 'تأكيد تسجيل الدخول' بعد الانتهاء.", 'info')
-                # Wait up to 5 minutes
+                try:
+                    page.goto(
+                        "https://www.tiktok.com/login",
+                        wait_until="domcontentloaded",
+                        timeout=20000,
+                    )
+                    page.wait_for_timeout(3000)
+                except Exception:
+                    pass
+                take_screenshot(page)
+
+                add_log("⏳ سجّل دخولك بالـ QR Code ثم اضغط 'تم تسجيل الدخول' في الصفحة.", 'warning')
+
+                # Wait up to 5 minutes for user to confirm
                 confirmed = login_event.wait(timeout=300)
                 if not confirmed:
-                    add_log("❌ انتهت مهلة تسجيل الدخول (5 دقائق).", 'error')
+                    add_log("❌ انتهت مهلة الانتظار (5 دقائق). أوقف وحاول مجددًا.", 'error')
                     state['status'] = 'error'
                     context.close()
                     return
 
-                page.wait_for_timeout(2000)
+                # Verify login actually succeeded
+                page.wait_for_timeout(3000)
                 take_screenshot(page)
-                add_log("✅ تم تأكيد تسجيل الدخول! جاري المتابعة...", 'success')
-                state['status'] = 'automating'
+                try:
+                    page.wait_for_selector("[data-e2e='profile-icon']", timeout=8000)
+                    add_log("✅ تم التحقق من تسجيل الدخول بنجاح!", 'success')
+                except Exception:
+                    add_log("⚠️ لم يتم التحقق من الدخول — سنحاول المتابعة على أي حال...", 'warning')
 
-            # Step: Navigate to profile
+            state['status'] = 'automating'
+
+            # ── Step 2: Navigate to profile ────────────────────────────────────
             profile_url = f"https://www.tiktok.com/@{username}"
             add_log(f"📋 الانتقال إلى الملف الشخصي: @{username}")
             try:
                 page.goto(profile_url, wait_until="domcontentloaded", timeout=20000)
                 page.wait_for_timeout(3000)
                 take_screenshot(page)
-            except Exception as e:
-                add_log(f"⚠️ تحميل الملف الشخصي بطيء، المتابعة...", 'warning')
+            except Exception:
+                add_log("⚠️ تحميل الملف بطيء، المتابعة...", 'warning')
 
-            # Step: Find Reposts tab
-            add_log("🔍 البحث عن تبويب 'الريبوستات'...")
+            # ── Step 3: Find Reposts tab ────────────────────────────────────────
+            add_log("🔍 البحث عن تبويب الريبوستات...")
             page.wait_for_timeout(2000)
 
             tab_selectors = [
@@ -145,6 +219,7 @@ def run_automation(username):
                 "[data-e2e='user-reposted-tab']",
                 "p:has-text('Reposts')",
                 "span:has-text('Reposts')",
+                "p:has-text('Postingan ulang')",
             ]
 
             found_tab = False
@@ -162,39 +237,43 @@ def run_automation(username):
                     continue
 
             if not found_tab:
-                add_log("⚠️ لم يتم إيجاد تبويب الريبوستات تلقائيًا. قد لا يكون لديك ريبوستات أو الصفحة تغيّرت.", 'warning')
+                add_log("⚠️ لم يُعثر على تبويب الريبوستات. ربما لا يوجد ريبوستات أو تغيّر تصميم TikTok.", 'warning')
                 take_screenshot(page)
 
-            # Step: Open first video
+            # ── Step 4: Open first video ────────────────────────────────────────
             add_log("🎬 فتح أول فيديو في الريبوستات...")
             if "/video/" not in page.url:
                 try:
                     first_video = page.locator("[data-e2e='user-post-item']").first
-                    first_video.wait_for(state="visible", timeout=5000)
+                    first_video.wait_for(state="visible", timeout=6000)
                     first_video.click()
                     page.wait_for_timeout(3000)
                     take_screenshot(page)
-                except Exception as e:
-                    add_log(f"⚠️ لم يتم إيجاد فيديوهات في الريبوستات. ربما لا يوجد ريبوستات!", 'warning')
+                except Exception:
+                    add_log("⚠️ لم يُعثر على فيديوهات. ربما لا يوجد ريبوستات!", 'warning')
                     state['status'] = 'done'
+                    add_log(f"🎉 اكتملت العملية. إجمالي المحذوف: {state['removed_count']}", 'success')
                     context.close()
                     return
 
-            # Step: Main removal loop
-            add_log("🗑️ بدء عملية حذف الريبوستات...", 'success')
+            # ── Step 5: Main deletion loop ──────────────────────────────────────
+            add_log("🗑️ بدء عملية الحذف التلقائي للريبوستات...", 'success')
+
+            # SVG path of the yellow "Reposted" button (same as original script)
             svg_path = (
                 "M27.9 21.82 24.4 27.3a1.35 1.35 0 0 1-2.14.17l-2.3-2.57a.54.54 "
                 "0 0 1 .03-.76l1.2-1.08c.23-.2.57-.18.77.04l1.12 1.38 2.56-4.12c"
                 ".16-.25.5-.32.75-.16l1.36.87c.25.16.32.5.16.75Z"
             )
             yellow_btn_selector = f"svg:has(path[d='{svg_path}'])"
+
             consecutive_errors = 0
             max_errors = 5
             screenshot_counter = 0
 
             while True:
                 if not state['running']:
-                    add_log("🛑 تم إيقاف العملية من قبل المستخدم.", 'warning')
+                    add_log("🛑 تم طلب الإيقاف من المستخدم.", 'warning')
                     break
 
                 try:
@@ -211,25 +290,24 @@ def run_automation(username):
                         add_log(f"✅ تم حذف الريبوست رقم {state['removed_count']}", 'success')
                         random_delay(0.6, 1.2)
                     else:
-                        add_log("⏭️ لا يوجد زر ريبوست، الانتقال للفيديو التالي...")
+                        add_log("⏭️ لا يوجد زر ريبوست أصفر، الانتقال للتالي...")
 
                     page.keyboard.press("ArrowDown")
                     page.wait_for_timeout(900)
                     consecutive_errors = 0
 
-                    # Take screenshot every 5 videos
                     screenshot_counter += 1
                     if screenshot_counter % 5 == 0:
                         take_screenshot(page)
 
                 except Exception as e:
-                    if "Target page, context or browser has been closed" in str(e):
-                        add_log("🔴 تم إغلاق المتصفح.", 'error')
+                    err_str = str(e)
+                    if "Target page, context or browser has been closed" in err_str:
+                        add_log("🔴 المتصفح أُغلق.", 'error')
                         break
 
                     consecutive_errors += 1
-                    add_log(f"⚠️ توقف مؤقت... ({consecutive_errors}/{max_errors})", 'warning')
-
+                    add_log(f"⚠️ توقف مؤقت ({consecutive_errors}/{max_errors})...", 'warning')
                     try:
                         page.keyboard.press("ArrowDown")
                         page.wait_for_timeout(2000)
@@ -237,22 +315,27 @@ def run_automation(username):
                         break
 
                     if consecutive_errors >= max_errors:
-                        add_log("🏁 لا توجد ريبوستات أخرى أو انتهت القائمة!", 'success')
+                        add_log("🏁 انتهت القائمة أو لا توجد ريبوستات أخرى.", 'success')
                         break
 
             take_screenshot(page)
             context.close()
 
     except Exception as e:
-        add_log(f"❌ خطأ: {str(e)}", 'error')
+        add_log(f"❌ خطأ غير متوقع: {e}", 'error')
         state['status'] = 'error'
+
     finally:
         state['running'] = False
-        if state['status'] not in ('error',):
+        if state['status'] not in ('error', 'done'):
             state['status'] = 'done'
-        add_log(f"🎉 انتهت العملية! إجمالي الريبوستات المحذوفة: {state['removed_count']}", 'success')
+        add_log(
+            f"🎉 انتهت العملية! إجمالي الريبوستات المحذوفة: {state['removed_count']}",
+            'success',
+        )
 
 
+# ─── Flask routes ───────────────────────────────────────────────────────────────
 @app.route('/')
 def index():
     return render_template('index.html')
@@ -260,13 +343,11 @@ def index():
 
 @app.route('/api/start', methods=['POST'])
 def start():
-    global automation_thread
-    data = request.get_json()
+    data = request.get_json() or {}
     username = data.get('username', '').strip().replace('@', '')
 
     if not username:
         return jsonify({'error': 'يرجى إدخال اسم المستخدم'}), 400
-
     if state['running']:
         return jsonify({'error': 'العملية جارية بالفعل'}), 400
 
@@ -276,8 +357,8 @@ def start():
     state['status'] = 'starting'
     login_event.clear()
 
-    automation_thread = threading.Thread(target=run_automation, args=(username,), daemon=True)
-    automation_thread.start()
+    t = threading.Thread(target=run_automation, args=(username,), daemon=True)
+    t.start()
 
     return jsonify({'success': True})
 
@@ -285,7 +366,6 @@ def start():
 @app.route('/api/confirm_login', methods=['POST'])
 def confirm_login():
     login_event.set()
-    state['login_confirmed'] = True
     return jsonify({'success': True})
 
 
@@ -314,8 +394,21 @@ def get_screenshot():
 @app.route('/api/logs')
 def get_logs():
     since = request.args.get('since', 0, type=int)
-    logs = state['logs'][since:]
-    return jsonify({'logs': logs, 'total': len(state['logs'])})
+    return jsonify({'logs': state['logs'][since:], 'total': len(state['logs'])})
+
+
+@app.route('/api/reset', methods=['POST'])
+def reset():
+    if state['running']:
+        return jsonify({'error': 'أوقف العملية أولاً'}), 400
+    state.update({
+        'status': 'idle',
+        'logs': [],
+        'screenshot': None,
+        'removed_count': 0,
+        'username': '',
+    })
+    return jsonify({'success': True})
 
 
 @app.route('/api/stream')
@@ -327,20 +420,7 @@ def stream():
                 yield f"data: {msg}\n\n"
             except queue.Empty:
                 yield f"data: {json.dumps({'ping': True})}\n\n"
-
     return Response(event_stream(), mimetype='text/event-stream')
-
-
-@app.route('/api/reset', methods=['POST'])
-def reset():
-    if state['running']:
-        return jsonify({'error': 'يجب إيقاف العملية أولاً'}), 400
-    state['status'] = 'idle'
-    state['logs'] = []
-    state['screenshot'] = None
-    state['removed_count'] = 0
-    state['username'] = ''
-    return jsonify({'success': True})
 
 
 if __name__ == '__main__':
