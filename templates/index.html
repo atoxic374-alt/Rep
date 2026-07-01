@@ -553,8 +553,25 @@
     }
 
     async function confirmLogin() {
-        await fetch('/api/confirm_login', { method: 'POST' });
-        document.getElementById('loginNotice').classList.remove('show');
+        const btn = document.querySelector('#loginNotice .btn-success');
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '⏳ جاري التحقق...';
+        try {
+            const res = await fetch('/api/confirm_login', { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) {
+                alert('⚠️ ' + (data.error || 'حدث خطأ'));
+                btn.disabled = false;
+                btn.textContent = origText;
+                return;
+            }
+            document.getElementById('loginNotice').classList.remove('show');
+        } catch(e) {
+            alert('خطأ في الاتصال بالخادم');
+            btn.disabled = false;
+            btn.textContent = origText;
+        }
     }
 
     async function resetState() {

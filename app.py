@@ -182,9 +182,28 @@ def run_automation(username):
                     page.wait_for_timeout(3000)
                 except Exception:
                     pass
-                take_screenshot(page)
 
-                add_log("⏳ سجّل دخولك بالـ QR Code ثم اضغط 'تم تسجيل الدخول' في الصفحة.", 'warning')
+                # Auto-click "Use QR code" so QR appears immediately
+                qr_selectors = [
+                    "text=Use QR code",
+                    "[data-e2e='qrcode-login-button']",
+                    "div:has-text('Use QR code')",
+                    "span:has-text('Use QR code')",
+                ]
+                for sel in qr_selectors:
+                    try:
+                        elem = page.locator(sel).first
+                        if elem.is_visible(timeout=2000):
+                            elem.click()
+                            page.wait_for_timeout(2000)
+                            add_log("📷 تم فتح شاشة QR Code تلقائيًا!", 'success')
+                            break
+                    except Exception:
+                        continue
+
+                take_screenshot(page)
+                add_log("⏳ افتح تطبيق TikTok على هاتفك → اضغط '+' → 'QR Code' وامسح الكود الظاهر في الصورة أعلاه.", 'warning')
+                add_log("✅ بعد تسجيل الدخول بنجاح، اضغط زر 'تم تسجيل الدخول' في الصفحة.", 'warning')
 
                 # Wait up to 5 minutes for user to confirm
                 confirmed = login_event.wait(timeout=300)
@@ -374,7 +393,12 @@ def start():
 
 @app.route('/api/confirm_login', methods=['POST'])
 def confirm_login():
+    if not state['running']:
+        return jsonify({'error': 'لا توجد عملية جارية، أعد الضغط على ابدأ أولاً'}), 400
+    if state['status'] != 'waiting_login':
+        return jsonify({'error': f'الحالة الحالية: {state["status"]} — لست في مرحلة تسجيل الدخول'}), 400
     login_event.set()
+    add_log("✅ تم استلام تأكيد تسجيل الدخول، جاري التحقق...", 'success')
     return jsonify({'success': True})
 
 
