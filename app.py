@@ -54,7 +54,7 @@ os.environ['LD_LIBRARY_PATH'] = _ld
 
 from flask import Flask, render_template, request, Response, jsonify
 from playwright.sync_api import sync_playwright
-from playwright_stealth import stealth_sync
+from playwright_stealth import Stealth
 
 app = Flask(__name__)
 
@@ -193,6 +193,11 @@ def run_automation(username):
                 '--disable-blink-features=AutomationControlled',
                 '--disable-infobars',
                 '--disable-extensions',
+                '--disable-plugins',
+                '--disable-web-security',
+                '--window-size=1366,768',
+                '--start-maximized',
+                '--disable-features=IsolateOrigins,site-per-process',
             ]
 
             try:
@@ -201,11 +206,13 @@ def run_automation(username):
                     executable_path=CHROMIUM_PATH,
                     headless=True,
                     args=browser_args,
-                    viewport={'width': 1280, 'height': 800},
+                    viewport={'width': 1366, 'height': 768},
+                    locale='en-US',
+                    timezone_id='America/New_York',
                     user_agent=(
                         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
                         'AppleWebKit/537.36 (KHTML, like Gecko) '
-                        'Chrome/120.0.0.0 Safari/537.36'
+                        'Chrome/124.0.0.0 Safari/537.36'
                     ),
                 )
             except Exception as e:
@@ -216,6 +223,13 @@ def run_automation(username):
 
             page = context.pages[0] if context.pages else context.new_page()
             page.set_default_timeout(15000)
+
+            # Apply stealth — hides navigator.webdriver, plugins, canvas fingerprint, etc.
+            try:
+                Stealth().apply_stealth_sync(page)
+                add_log("🛡️ وضع التخفي مفعّل (stealth mode)", 'info')
+            except Exception as e:
+                add_log(f"⚠️ تعذّر تفعيل Stealth: {e}", 'warning')
 
             # ── Step 1: Check login status ────────────────────────────────────
             add_log("🌐 فتح TikTok والتحقق من تسجيل الدخول...")
@@ -331,35 +345,40 @@ def run_automation(username):
                         page.wait_for_timeout(3000)
                         take_screenshot(page)
 
-                        # Fill email/username
-                        email_selectors = [
+                        # Scroll page slightly — looks human
+                        page.mouse.wheel(0, random.randint(80, 200))
+                        time.sleep(random.uniform(0.5, 1.2))
+
+                        # Fill identifier (phone / email / username) — human typing
+                        id_selectors = [
                             "input[name='username']",
                             "input[placeholder*='Email']",
                             "input[placeholder*='email']",
+                            "input[placeholder*='phone']",
+                            "input[placeholder*='Phone']",
                             "input[type='text']",
                         ]
                         filled_email = False
-                        for sel in email_selectors:
+                        for sel in id_selectors:
                             try:
                                 el = page.locator(sel).first
                                 if el.is_visible(timeout=2000):
-                                    el.click()
-                                    el.fill(email)
-                                    add_log("✅ تم إدخال الإيميل/المستخدم.", 'success')
+                                    human_type(page, sel, email)
+                                    add_log("✅ تم إدخال المعرّف.", 'success')
                                     filled_email = True
                                     break
                             except Exception:
                                 continue
 
                         if not filled_email:
-                            add_log("❌ لم يتم إيجاد حقل الإيميل.", 'error')
+                            add_log("❌ لم يتم إيجاد حقل المعرّف.", 'error')
                             state['status'] = 'error'
                             context.close()
                             return
 
-                        page.wait_for_timeout(800)
+                        time.sleep(random.uniform(0.6, 1.4))
 
-                        # Fill password
+                        # Fill password — human typing
                         pw_selectors = [
                             "input[type='password']",
                             "input[placeholder*='Password']",
@@ -370,8 +389,7 @@ def run_automation(username):
                             try:
                                 el = page.locator(sel).first
                                 if el.is_visible(timeout=2000):
-                                    el.click()
-                                    el.fill(password)
+                                    human_type(page, sel, password)
                                     add_log("✅ تم إدخال الباسورد.", 'success')
                                     filled_pw = True
                                     break
@@ -384,10 +402,10 @@ def run_automation(username):
                             context.close()
                             return
 
-                        page.wait_for_timeout(600)
+                        time.sleep(random.uniform(0.8, 1.5))
                         take_screenshot(page)
 
-                        # Click login button
+                        # Click login — human mouse movement
                         login_btn_selectors = [
                             "button[data-e2e='login-button']",
                             "button:has-text('Log in')",
@@ -398,7 +416,7 @@ def run_automation(username):
                             try:
                                 el = page.locator(sel).first
                                 if el.is_visible(timeout=2000):
-                                    el.click()
+                                    human_move_and_click(page, sel)
                                     add_log("🚀 تم الضغط على زر تسجيل الدخول...", 'info')
                                     break
                             except Exception:
@@ -408,9 +426,10 @@ def run_automation(username):
                         take_screenshot(page)
                         add_log("⏳ انتظار تأكيد تسجيل الدخول...", 'info')
 
-                        # Check for captcha / verification
-                        if "verify" in page.url or "captcha" in page.url:
-                            add_log("⚠️ ظهر طلب التحقق (Captcha). تحقق من الصورة واضغط 'تم تسجيل الدخول'.", 'warning')
+                        # Check for captcha / verification / OTP
+                        cur_url = page.url
+                        if any(k in cur_url for k in ["verify", "captcha", "challenge", "otp"]):
+                            add_log("⚠️ ظهر طلب التحقق. شاهد الصورة في المتصفح واضغط 'تم تسجيل الدخول' بعد إنهائه.", 'warning')
                             state['status'] = 'waiting_login'
                             login_event.clear()
                             login_event.wait(timeout=180)
