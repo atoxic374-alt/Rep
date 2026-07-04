@@ -497,13 +497,66 @@ def run_automation(username):
                             except Exception:
                                 continue
 
-                        page.wait_for_timeout(5000)
-                        take_screenshot(page)
-                        add_log("⏳ انتظار تأكيد تسجيل الدخول...", 'info')
+                        add_log("⏳ جاري المراقبة بعد الضغط على تسجيل الدخول...", 'info')
 
-                        # Auto-detect and handle captcha after login click
-                        time.sleep(2)
-                        handle_captcha(page)
+                        # ── Watch loop: fast screenshots + captcha detection ──
+                        # Runs for up to 30s, detects captcha OR login success
+                        import threading as _th2
+                        _watch_stop = _th2.Event()
+                        _watch_captcha_found = [False]
+
+                        def _watch_loop():
+                            for _ in range(60):           # 60 × 0.5s = 30s max
+                                if _watch_stop.is_set():
+                                    break
+                                try:
+                                    take_screenshot(page)
+                                except Exception:
+                                    break
+                                if is_captcha_present(page):
+                                    _watch_captcha_found[0] = True
+                                    _watch_stop.set()
+                                    break
+                                # Check login success
+                                try:
+                                    if page.locator("[data-e2e='profile-icon']").first.is_visible(timeout=200):
+                                        _watch_stop.set()
+                                        break
+                                except Exception:
+                                    pass
+                                time.sleep(0.5)
+
+                        _wt = _th2.Thread(target=_watch_loop, daemon=True)
+                        _wt.start()
+                        _wt.join(timeout=32)
+                        _watch_stop.set()
+
+                        take_screenshot(page)
+
+                        # If captcha found → pause, give user control, wait
+                        if _watch_captcha_found[0] or is_captcha_present(page):
+                            add_log("🔒 ظهر اختبار Captcha! حل الاختبار في الصورة أدناه ثم اضغط '✅ تم الحل'.", 'warning')
+                            prev_st = state['status']
+                            state['status'] = 'captcha'
+                            captcha_event.clear()
+
+                            # Keep updating screenshot while user solves
+                            _cap_stop = _th2.Event()
+                            def _cap_ss():
+                                while not _cap_stop.wait(timeout=0.9):
+                                    if captcha_event.is_set():
+                                        break
+                                    try:
+                                        take_screenshot(page)
+                                    except Exception:
+                                        break
+                            _th2.Thread(target=_cap_ss, daemon=True).start()
+
+                            captcha_event.wait(timeout=300)
+                            _cap_stop.set()
+                            state['status'] = prev_st
+                            take_screenshot(page)
+                            add_log("▶️ تم حل الكابتشا — جاري الاستمرار...", 'success')
 
                     except Exception as e:
                         add_log(f"❌ خطأ في تسجيل الدخول بالإيميل: {e}", 'error')
