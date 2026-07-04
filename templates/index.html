@@ -513,9 +513,10 @@
                     ↔️ اضغط واسحب على الصورة لحل كابتشا السحب
                 </div>
                 <!-- Done captcha button -->
-                <button class="btn btn-success" onclick="confirmLogin()"
+                <button class="btn btn-success" onclick="captchaDone()"
+                        id="btnCaptchaDone"
                         style="width:100%;margin-top:8px;font-size:0.9rem;padding:10px;">
-                    ✅ انتهيت — تابع العملية
+                    ✅ تم الحل — تابع تلقائياً
                 </button>
             </div>
 
@@ -640,8 +641,8 @@
             const data = await res.json();
             updateStatus(data.status, data.removed_count);
 
-            // Show control toolbar whenever browser is active
-            showControlToolbar(data.running);
+            // Show control toolbar ONLY during captcha
+            showControlToolbar(data.status === 'captcha');
 
             if (!data.running && !['idle'].includes(data.status)) {
                 document.getElementById('btnStart').disabled = false;
@@ -759,11 +760,29 @@
     let dragStart = null;
     let fastPollInterval = null;
 
+    let _captchaToolbarActive = false;
+
     function showControlToolbar(show) {
+        if (_captchaToolbarActive === show) return;   // no change
+        _captchaToolbarActive = show;
         document.getElementById('controlToolbar').style.display = show ? 'block' : 'none';
         document.getElementById('controlModeBadge').style.display = show ? 'inline-block' : 'none';
+        document.getElementById('ssHint').textContent = show
+            ? '🔴 وضع التحكم — التحديث فوري كل ثانية'
+            : 'تتحدث الصورة كل بضع ثوانٍ — تعكس ما يحدث في المتصفح الفعلي';
         if (show) setupScreenshotInteraction();
         else teardownScreenshotInteraction();
+    }
+
+    async function captchaDone() {
+        const btn = document.getElementById('btnCaptchaDone');
+        btn.disabled = true;
+        btn.textContent = '⏳ جاري الاستمرار...';
+        try {
+            await fetch('/api/captcha/done', { method: 'POST' });
+        } catch(e) {}
+        // toolbar hides automatically once status changes away from 'captcha'
+        setTimeout(() => { btn.disabled = false; btn.textContent = '✅ تم الحل — تابع تلقائياً'; }, 3000);
     }
 
     function setControlMode(mode) {

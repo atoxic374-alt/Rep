@@ -77,12 +77,24 @@ state = {
 log_queue = queue.Queue()
 login_event = threading.Event()
 credentials_event = threading.Event()
+captcha_event = threading.Event()          # set when user finishes solving captcha
 credentials_data = {'email': '', 'password': ''}
 
 # Global page reference so Flask routes can send input to the browser
 _current_page = None
 BROWSER_W = 1366
 BROWSER_H = 768
+
+# Captcha CSS/element selectors TikTok uses
+CAPTCHA_SELECTORS = [
+    '.captcha_verify_container',
+    '#captcha-verify-image',
+    '.secsdk-captcha-drag-icon',
+    '[class*="captcha"]',
+    '[id*="captcha"]',
+    '.verify-wrap',
+    '[class*="verify"]',
+]
 
 
 def add_log(msg, level='info'):
@@ -143,6 +155,62 @@ def _extract_qr_code(page):
 
 def random_delay(min_sec=0.5, max_sec=1.2):
     time.sleep(random.uniform(min_sec, max_sec))
+
+
+def is_captcha_present(page):
+    """Check if TikTok captcha is currently visible on the page."""
+    # Check URL first (fast)
+    url = page.url
+    if any(k in url for k in ['captcha', 'verify', 'challenge']):
+        return True
+    # Check DOM elements
+    for sel in CAPTCHA_SELECTORS:
+        try:
+            if page.locator(sel).first.is_visible(timeout=500):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def handle_captcha(page):
+    """
+    If captcha is detected: pause automation, set status='captcha',
+    stream fast screenshots, wait for user to solve & confirm.
+    Returns True if captcha was handled, False if no captcha found.
+    """
+    if not is_captcha_present(page):
+        return False
+
+    add_log("🔒 تم اكتشاف اختبار Captcha — يرجى حله يدوياً.", 'warning')
+    add_log("💡 استخدم أدوات التحكم في صورة المتصفح (سحب/نقر) ثم اضغط '✅ تم الحل'.", 'warning')
+    prev_status = state['status']
+    state['status'] = 'captcha'
+    captcha_event.clear()
+
+    # Fast screenshot loop while waiting
+    import threading as _th
+    _stop = _th.Event()
+
+    def _fast_ss():
+        while not _stop.wait(timeout=0.8):
+            if captcha_event.is_set():
+                break
+            try:
+                take_screenshot(page)
+            except Exception:
+                break
+
+    _th.Thread(target=_fast_ss, daemon=True).start()
+
+    # Wait up to 5 min for user
+    captcha_event.wait(timeout=300)
+    _stop.set()
+
+    state['status'] = prev_status
+    take_screenshot(page)
+    add_log("▶️ استُؤنف التشغيل التلقائي بعد حل الكابتشا.", 'success')
+    return True
 
 
 def human_type(page, selector, text):
@@ -433,13 +501,9 @@ def run_automation(username):
                         take_screenshot(page)
                         add_log("⏳ انتظار تأكيد تسجيل الدخول...", 'info')
 
-                        # Check for captcha / verification / OTP
-                        cur_url = page.url
-                        if any(k in cur_url for k in ["verify", "captcha", "challenge", "otp"]):
-                            add_log("⚠️ ظهر طلب التحقق. شاهد الصورة في المتصفح واضغط 'تم تسجيل الدخول' بعد إنهائه.", 'warning')
-                            state['status'] = 'waiting_login'
-                            login_event.clear()
-                            login_event.wait(timeout=180)
+                        # Auto-detect and handle captcha after login click
+                        time.sleep(2)
+                        handle_captcha(page)
 
                     except Exception as e:
                         add_log(f"❌ خطأ في تسجيل الدخول بالإيميل: {e}", 'error')
@@ -567,6 +631,8 @@ def run_automation(username):
                     screenshot_counter += 1
                     if screenshot_counter % 5 == 0:
                         take_screenshot(page)
+                        # Check for captcha every 5 videos
+                        handle_captcha(page)
 
                 except Exception as e:
                     err_str = str(e)
@@ -628,6 +694,14 @@ def start():
     t = threading.Thread(target=run_automation, args=(username,), daemon=True)
     t.start()
 
+    return jsonify({'success': True})
+
+
+@app.route('/api/captcha/done', methods=['POST'])
+def captcha_done():
+    """User signals captcha is solved — resume automation."""
+    captcha_event.set()
+    add_log("✅ تم استلام إشارة حل الكابتشا — جاري الاستمرار...", 'success')
     return jsonify({'success': True})
 
 
