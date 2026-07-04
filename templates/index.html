@@ -134,6 +134,20 @@
             border: 1px solid #3a3a3a;
         }
 
+        .ctrl-btn {
+            padding: 7px 11px;
+            border: 1px solid #444;
+            border-radius: 7px;
+            background: #222;
+            color: #ccc;
+            font-size: 0.8rem;
+            cursor: pointer;
+            transition: background 0.15s;
+            white-space: nowrap;
+        }
+        .ctrl-btn:hover { background: #333; color: #fff; }
+        .ctrl-active { background: #fe2c55 !important; color: #fff !important; border-color: #fe2c55 !important; }
+
         .status-badge {
             display: inline-flex;
             align-items: center;
@@ -459,17 +473,69 @@
             <p style="color:#aaa;margin-top:16px;font-size:0.85rem;">اضغط أي مكان للإغلاق</p>
         </div>
 
-        <!-- Browser Screenshot -->
-        <div class="card">
-            <h2>🖥️ ما يراه المتصفح الآن</h2>
-            <div class="screenshot-wrap" id="screenshotWrap">
+        <!-- Browser Screenshot + Remote Control -->
+        <div class="card" id="browserCard">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <h2 style="margin:0;">🖥️ ما يراه المتصفح</h2>
+                <span id="controlModeBadge" style="display:none;background:#fe2c55;color:#fff;
+                      font-size:0.72rem;padding:3px 8px;border-radius:20px;font-weight:bold;">
+                    🎮 وضع التحكم
+                </span>
+            </div>
+
+            <!-- Control toolbar -->
+            <div id="controlToolbar" style="display:none;margin-bottom:8px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                    <button onclick="setControlMode('click')" id="modeClick"
+                        class="ctrl-btn ctrl-active" title="اضغط على الصورة للنقر">
+                        🖱️ نقر
+                    </button>
+                    <button onclick="setControlMode('drag')" id="modeDrag"
+                        class="ctrl-btn" title="اسحب على الصورة لسحب الكابتشا">
+                        ↔️ سحب
+                    </button>
+                    <button onclick="sendKey('Enter')" class="ctrl-btn" title="Enter">⏎ Enter</button>
+                    <button onclick="sendKey('Tab')" class="ctrl-btn" title="Tab">⇥ Tab</button>
+                    <button onclick="sendKey('Escape')" class="ctrl-btn" title="Esc">✕ Esc</button>
+                    <button onclick="refreshScreenshot()" class="ctrl-btn" title="تحديث الصورة">🔄</button>
+                </div>
+                <!-- Type text row -->
+                <div style="display:flex;gap:6px;">
+                    <input id="typeInput" type="text" placeholder="اكتب نص وأرسله للمتصفح..."
+                        style="flex:1;padding:7px 10px;border-radius:6px;border:1px solid #444;
+                               background:#1a1a1a;color:#fff;font-size:0.82rem;direction:ltr;"
+                        onkeydown="if(event.key==='Enter') sendTypedText()" />
+                    <button onclick="sendTypedText()" class="ctrl-btn">إرسال</button>
+                </div>
+                <!-- Drag hint -->
+                <div id="dragHint" style="display:none;font-size:0.75rem;color:#f39c12;
+                     margin-top:5px;text-align:center;background:#1a1400;padding:5px;border-radius:6px;">
+                    ↔️ اضغط واسحب على الصورة لحل كابتشا السحب
+                </div>
+                <!-- Done captcha button -->
+                <button class="btn btn-success" onclick="confirmLogin()"
+                        style="width:100%;margin-top:8px;font-size:0.9rem;padding:10px;">
+                    ✅ انتهيت — تابع العملية
+                </button>
+            </div>
+
+            <!-- Screenshot container (interactive) -->
+            <div class="screenshot-wrap" id="screenshotWrap" style="position:relative;cursor:crosshair;">
                 <div class="screenshot-placeholder" id="screenshotPlaceholder">
                     <div class="icon">📸</div>
                     <div>ستظهر صورة المتصفح هنا بعد البدء</div>
                 </div>
-                <img id="screenshotImg" src="" alt="Browser Screenshot" style="display:none;" />
+                <img id="screenshotImg" src="" alt="Browser Screenshot"
+                     style="display:none;width:100%;user-select:none;-webkit-user-drag:none;"
+                     draggable="false" />
+                <!-- Drag overlay indicator -->
+                <div id="dragOverlay" style="display:none;position:absolute;inset:0;
+                     background:rgba(254,44,85,0.08);pointer-events:none;border:2px dashed #fe2c55;border-radius:8px;">
+                </div>
             </div>
-            <div style="font-size:0.72rem;color:#555;margin-top:6px;text-align:center;">تتحدث الصورة كل بضع ثوانٍ — تعكس ما يحدث في المتصفح الفعلي</div>
+            <div id="ssHint" style="font-size:0.72rem;color:#555;margin-top:6px;text-align:center;">
+                تتحدث الصورة كل بضع ثوانٍ — تعكس ما يحدث في المتصفح الفعلي
+            </div>
         </div>
 
         <!-- Logs -->
@@ -574,11 +640,15 @@
             const data = await res.json();
             updateStatus(data.status, data.removed_count);
 
+            // Show control toolbar whenever browser is active
+            showControlToolbar(data.running);
+
             if (!data.running && !['idle'].includes(data.status)) {
                 document.getElementById('btnStart').disabled = false;
                 document.getElementById('btnStop').disabled = true;
                 document.getElementById('btnReset').style.display = 'block';
                 document.getElementById('loginCard').style.display = 'none';
+                showControlToolbar(false);
                 stopTimer();
                 polling = false;
             }
@@ -682,6 +752,124 @@
             btn.disabled = false;
             btn.textContent = origText;
         }
+    }
+
+    // ─── Remote Control ───────────────────────────────────────────────
+    let controlMode = 'click'; // 'click' | 'drag'
+    let dragStart = null;
+    let fastPollInterval = null;
+
+    function showControlToolbar(show) {
+        document.getElementById('controlToolbar').style.display = show ? 'block' : 'none';
+        document.getElementById('controlModeBadge').style.display = show ? 'inline-block' : 'none';
+        if (show) setupScreenshotInteraction();
+        else teardownScreenshotInteraction();
+    }
+
+    function setControlMode(mode) {
+        controlMode = mode;
+        document.getElementById('modeClick').classList.toggle('ctrl-active', mode === 'click');
+        document.getElementById('modeDrag').classList.toggle('ctrl-active', mode === 'drag');
+        document.getElementById('dragHint').style.display = mode === 'drag' ? 'block' : 'none';
+        document.getElementById('dragOverlay').style.display = mode === 'drag' ? 'block' : 'none';
+        const img = document.getElementById('screenshotImg');
+        img.style.cursor = mode === 'drag' ? 'crosshair' : 'pointer';
+    }
+
+    function getImgPct(e, img) {
+        const r = img.getBoundingClientRect();
+        const touch = e.touches ? e.touches[0] : e;
+        return {
+            x: Math.max(0, Math.min(100, (touch.clientX - r.left) / r.width * 100)),
+            y: Math.max(0, Math.min(100, (touch.clientY - r.top) / r.height * 100))
+        };
+    }
+
+    function setupScreenshotInteraction() {
+        const img = document.getElementById('screenshotImg');
+        img._onClick = async (e) => {
+            if (controlMode !== 'click') return;
+            const { x, y } = getImgPct(e, img);
+            await fetch('/api/browser/click', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ x, y })
+            });
+            setTimeout(refreshScreenshot, 400);
+        };
+        img._onMouseDown = (e) => {
+            if (controlMode !== 'drag') return;
+            e.preventDefault();
+            dragStart = getImgPct(e, img);
+        };
+        img._onTouchStart = (e) => {
+            if (controlMode !== 'drag') return;
+            e.preventDefault();
+            dragStart = getImgPct(e, img);
+        };
+        const finishDrag = async (e) => {
+            if (controlMode !== 'drag' || !dragStart) return;
+            const end = getImgPct(e.changedTouches ? {touches: e.changedTouches} : e, img);
+            const s = dragStart; dragStart = null;
+            await fetch('/api/browser/drag', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ x1: s.x, y1: s.y, x2: end.x, y2: end.y, steps: 40 })
+            });
+            setTimeout(refreshScreenshot, 400);
+        };
+        img._onMouseUp = finishDrag;
+        img._onTouchEnd = finishDrag;
+        img.addEventListener('click', img._onClick);
+        img.addEventListener('mousedown', img._onMouseDown);
+        img.addEventListener('touchstart', img._onTouchStart, { passive: false });
+        img.addEventListener('mouseup', img._onMouseUp);
+        img.addEventListener('touchend', img._onTouchEnd);
+        // Fast screenshot refresh
+        if (!fastPollInterval) {
+            fastPollInterval = setInterval(refreshScreenshot, 1200);
+        }
+    }
+
+    function teardownScreenshotInteraction() {
+        const img = document.getElementById('screenshotImg');
+        if (img._onClick)     img.removeEventListener('click', img._onClick);
+        if (img._onMouseDown) img.removeEventListener('mousedown', img._onMouseDown);
+        if (img._onTouchStart)img.removeEventListener('touchstart', img._onTouchStart);
+        if (img._onMouseUp)   img.removeEventListener('mouseup', img._onMouseUp);
+        if (img._onTouchEnd)  img.removeEventListener('touchend', img._onTouchEnd);
+        if (fastPollInterval) { clearInterval(fastPollInterval); fastPollInterval = null; }
+    }
+
+    async function refreshScreenshot() {
+        try {
+            const r = await fetch('/api/browser/screenshot/fast');
+            const d = await r.json();
+            if (d.screenshot) {
+                document.getElementById('screenshotPlaceholder').style.display = 'none';
+                const img = document.getElementById('screenshotImg');
+                img.src = 'data:image/jpeg;base64,' + d.screenshot;
+                img.style.display = 'block';
+            }
+        } catch(e) {}
+    }
+
+    async function sendKey(key) {
+        await fetch('/api/browser/key', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ key })
+        });
+        setTimeout(refreshScreenshot, 400);
+    }
+
+    async function sendTypedText() {
+        const input = document.getElementById('typeInput');
+        const text = input.value;
+        if (!text) return;
+        input.value = '';
+        await fetch('/api/browser/type', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ text })
+        });
+        setTimeout(refreshScreenshot, 400);
     }
 
     function switchLoginTab(tab) {

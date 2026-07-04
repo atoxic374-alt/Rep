@@ -79,6 +79,11 @@ login_event = threading.Event()
 credentials_event = threading.Event()
 credentials_data = {'email': '', 'password': ''}
 
+# Global page reference so Flask routes can send input to the browser
+_current_page = None
+BROWSER_W = 1366
+BROWSER_H = 768
+
 
 def add_log(msg, level='info'):
     entry = {'message': msg, 'level': level, 'time': time.time()}
@@ -223,6 +228,8 @@ def run_automation(username):
 
             page = context.pages[0] if context.pages else context.new_page()
             page.set_default_timeout(15000)
+            global _current_page
+            _current_page = page
 
             # Apply stealth — hides navigator.webdriver, plugins, canvas fingerprint, etc.
             try:
@@ -684,6 +691,95 @@ def get_qrcode():
 def get_logs():
     since = request.args.get('since', 0, type=int)
     return jsonify({'logs': state['logs'][since:], 'total': len(state['logs'])})
+
+
+@app.route('/api/browser/screenshot/fast')
+def fast_screenshot():
+    """High-frequency screenshot for manual control mode."""
+    if _current_page:
+        try:
+            data = _current_page.screenshot(type='jpeg', quality=70)
+            state['screenshot'] = base64.b64encode(data).decode('utf-8')
+        except Exception:
+            pass
+    return jsonify({'screenshot': state['screenshot']})
+
+
+@app.route('/api/browser/click', methods=['POST'])
+def browser_click():
+    """Click at percentage coordinates (pct of browser viewport)."""
+    if not _current_page:
+        return jsonify({'error': 'المتصفح غير متاح'}), 400
+    data = request.get_json() or {}
+    x = int(data.get('x', 0) * BROWSER_W / 100)
+    y = int(data.get('y', 0) * BROWSER_H / 100)
+    try:
+        _current_page.mouse.click(x, y)
+        take_screenshot(_current_page)
+        return jsonify({'ok': True, 'x': x, 'y': y})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/browser/drag', methods=['POST'])
+def browser_drag():
+    """Drag from (x1,y1) to (x2,y2) — all as % of viewport."""
+    if not _current_page:
+        return jsonify({'error': 'المتصفح غير متاح'}), 400
+    data = request.get_json() or {}
+    x1 = int(data.get('x1', 0) * BROWSER_W / 100)
+    y1 = int(data.get('y1', 0) * BROWSER_H / 100)
+    x2 = int(data.get('x2', 0) * BROWSER_W / 100)
+    y2 = int(data.get('y2', 0) * BROWSER_H / 100)
+    steps = int(data.get('steps', 30))
+    try:
+        _current_page.mouse.move(x1, y1)
+        _current_page.mouse.down()
+        time.sleep(0.1)
+        for i in range(1, steps + 1):
+            mx = x1 + (x2 - x1) * i // steps
+            my = y1 + (y2 - y1) * i // steps
+            _current_page.mouse.move(mx, my)
+            time.sleep(random.uniform(0.01, 0.03))
+        time.sleep(0.15)
+        _current_page.mouse.up()
+        take_screenshot(_current_page)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/browser/key', methods=['POST'])
+def browser_key():
+    """Press a keyboard key (Enter, Tab, Space, ArrowRight, etc.)."""
+    if not _current_page:
+        return jsonify({'error': 'المتصفح غير متاح'}), 400
+    data = request.get_json() or {}
+    key = data.get('key', 'Enter')
+    try:
+        _current_page.keyboard.press(key)
+        time.sleep(0.3)
+        take_screenshot(_current_page)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/browser/type', methods=['POST'])
+def browser_type():
+    """Type arbitrary text into the browser."""
+    if not _current_page:
+        return jsonify({'error': 'المتصفح غير متاح'}), 400
+    data = request.get_json() or {}
+    text = data.get('text', '')
+    try:
+        for char in text:
+            _current_page.keyboard.type(char)
+            time.sleep(random.uniform(0.04, 0.12))
+        take_screenshot(_current_page)
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/reset', methods=['POST'])
