@@ -82,6 +82,7 @@ credentials_data = {'email': '', 'password': ''}
 
 # Global page reference so Flask routes can send input to the browser
 _current_page = None
+_browser_lock  = threading.Lock()   # serialize all Playwright calls from Flask threads
 BROWSER_W = 1366
 BROWSER_H = 768
 
@@ -820,91 +821,129 @@ def get_logs():
     return jsonify({'logs': state['logs'][since:], 'total': len(state['logs'])})
 
 
+def _pct_to_px(xp, yp):
+    """Convert percentage coords (0-100) to absolute browser pixels."""
+    return int(xp * BROWSER_W / 100), int(yp * BROWSER_H / 100)
+
+
+def _grab_screenshot():
+    """Thread-safe screenshot grab — returns base64 jpeg string or None."""
+    global _current_page
+    if not _current_page:
+        return state.get('screenshot')
+    with _browser_lock:
+        try:
+            raw = _current_page.screenshot(type='jpeg', quality=75)
+            b64 = base64.b64encode(raw).decode('utf-8')
+            state['screenshot'] = b64
+            return b64
+        except Exception:
+            return state.get('screenshot')
+
+
 @app.route('/api/browser/screenshot/fast')
 def fast_screenshot():
-    """High-frequency screenshot for manual control mode."""
-    if _current_page:
-        try:
-            data = _current_page.screenshot(type='jpeg', quality=70)
-            state['screenshot'] = base64.b64encode(data).decode('utf-8')
-        except Exception:
-            pass
-    return jsonify({'screenshot': state['screenshot']})
+    return jsonify({'screenshot': _grab_screenshot()})
 
 
 @app.route('/api/browser/click', methods=['POST'])
 def browser_click():
-    """Click at percentage coordinates (pct of browser viewport)."""
     if not _current_page:
         return jsonify({'error': 'المتصفح غير متاح'}), 400
-    data = request.get_json() or {}
-    x = int(data.get('x', 0) * BROWSER_W / 100)
-    y = int(data.get('y', 0) * BROWSER_H / 100)
+    d = request.get_json() or {}
+    x, y = _pct_to_px(d.get('x', 0), d.get('y', 0))
+    add_log(f"🖱️ نقر على ({x}, {y})", 'info')
     try:
-        _current_page.mouse.click(x, y)
-        take_screenshot(_current_page)
-        return jsonify({'ok': True, 'x': x, 'y': y})
+        with _browser_lock:
+            _current_page.mouse.move(x, y)
+            time.sleep(0.05)
+            _current_page.mouse.down()
+            time.sleep(random.uniform(0.05, 0.12))
+            _current_page.mouse.up()
+        time.sleep(0.25)
+        ss = _grab_screenshot()
+        return jsonify({'ok': True, 'x': x, 'y': y, 'screenshot': ss})
     except Exception as e:
+        add_log(f"❌ خطأ في النقر: {e}", 'error')
         return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/browser/drag', methods=['POST'])
 def browser_drag():
-    """Drag from (x1,y1) to (x2,y2) — all as % of viewport."""
     if not _current_page:
         return jsonify({'error': 'المتصفح غير متاح'}), 400
-    data = request.get_json() or {}
-    x1 = int(data.get('x1', 0) * BROWSER_W / 100)
-    y1 = int(data.get('y1', 0) * BROWSER_H / 100)
-    x2 = int(data.get('x2', 0) * BROWSER_W / 100)
-    y2 = int(data.get('y2', 0) * BROWSER_H / 100)
-    steps = int(data.get('steps', 30))
+    d = request.get_json() or {}
+    x1, y1 = _pct_to_px(d.get('x1', 0), d.get('y1', 0))
+    x2, y2 = _pct_to_px(d.get('x2', 0), d.get('y2', 0))
+    steps   = max(20, int(d.get('steps', 40)))
+    add_log(f"↔️ سحب ({x1},{y1}) → ({x2},{y2})", 'info')
     try:
-        _current_page.mouse.move(x1, y1)
-        _current_page.mouse.down()
-        time.sleep(0.1)
-        for i in range(1, steps + 1):
-            mx = x1 + (x2 - x1) * i // steps
-            my = y1 + (y2 - y1) * i // steps
-            _current_page.mouse.move(mx, my)
-            time.sleep(random.uniform(0.01, 0.03))
-        time.sleep(0.15)
-        _current_page.mouse.up()
-        take_screenshot(_current_page)
-        return jsonify({'ok': True})
+        with _browser_lock:
+            _current_page.mouse.move(x1, y1)
+            _current_page.mouse.down()
+            time.sleep(0.12)
+            for i in range(1, steps + 1):
+                mx = int(x1 + (x2 - x1) * i / steps)
+                my = int(y1 + (y2 - y1) * i / steps)
+                _current_page.mouse.move(mx, my)
+                time.sleep(random.uniform(0.008, 0.018))
+            time.sleep(0.15)
+            _current_page.mouse.up()
+        time.sleep(0.25)
+        ss = _grab_screenshot()
+        return jsonify({'ok': True, 'screenshot': ss})
+    except Exception as e:
+        add_log(f"❌ خطأ في السحب: {e}", 'error')
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/browser/scroll', methods=['POST'])
+def browser_scroll():
+    if not _current_page:
+        return jsonify({'error': 'المتصفح غير متاح'}), 400
+    d = request.get_json() or {}
+    x, y  = _pct_to_px(d.get('x', 50), d.get('y', 50))
+    delta = int(d.get('delta', 300))   # positive = down
+    try:
+        with _browser_lock:
+            _current_page.mouse.wheel(0, delta)
+        time.sleep(0.25)
+        ss = _grab_screenshot()
+        return jsonify({'ok': True, 'screenshot': ss})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/browser/key', methods=['POST'])
 def browser_key():
-    """Press a keyboard key (Enter, Tab, Space, ArrowRight, etc.)."""
     if not _current_page:
         return jsonify({'error': 'المتصفح غير متاح'}), 400
-    data = request.get_json() or {}
-    key = data.get('key', 'Enter')
+    d   = request.get_json() or {}
+    key = d.get('key', 'Enter')
     try:
-        _current_page.keyboard.press(key)
-        time.sleep(0.3)
-        take_screenshot(_current_page)
-        return jsonify({'ok': True})
+        with _browser_lock:
+            _current_page.keyboard.press(key)
+        time.sleep(0.25)
+        ss = _grab_screenshot()
+        return jsonify({'ok': True, 'screenshot': ss})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/browser/type', methods=['POST'])
 def browser_type():
-    """Type arbitrary text into the browser."""
     if not _current_page:
         return jsonify({'error': 'المتصفح غير متاح'}), 400
-    data = request.get_json() or {}
-    text = data.get('text', '')
+    d    = request.get_json() or {}
+    text = d.get('text', '')
     try:
-        for char in text:
-            _current_page.keyboard.type(char)
-            time.sleep(random.uniform(0.04, 0.12))
-        take_screenshot(_current_page)
-        return jsonify({'ok': True})
+        with _browser_lock:
+            for ch in text:
+                _current_page.keyboard.type(ch)
+                time.sleep(random.uniform(0.04, 0.10))
+        time.sleep(0.2)
+        ss = _grab_screenshot()
+        return jsonify({'ok': True, 'screenshot': ss})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
